@@ -1,0 +1,4 @@
+# Left out of the release ZIP (git archive): translations go to lang.moodle.org.
+/.gitattributes export-ignore
+/.github export-ignore
+/lang/de export-ignore

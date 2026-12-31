@@ -1,0 +1,30 @@
+name: release
+
+# A tag such as v0.11.0 builds the ZIP for the installation in Moodle and attaches it to a release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build the ZIP
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qF "release   = '${version}'" version.php
+          git archive --format=zip --prefix=testballoon/ -o "local_testballoon-${version}.zip" HEAD
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## ${version}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGES.md > notes.md
+          gh release create "${GITHUB_REF_NAME}" "local_testballoon-${version}.zip" --title "TestBalloon ${version}" --notes-file notes.md --verify-tag
