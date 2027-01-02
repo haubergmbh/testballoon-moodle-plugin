@@ -262,4 +262,136 @@ final class api_test extends \advanced_testcase {
         $page = admin_get_root(true)->locate('local_testballoon')->output_html();
         $this->assertStringContainsString('href="https://sqa.example.test"', $page);
     }
+
+    /**
+     * Right after the installation the pairing is a new setting as well, so saving that page pairs. Later it is not.
+     *
+     * @return void
+     */
+    public function test_pairing_on_new_settings_page(): void {
+        $this->resetAfterTest();
+        $setting = new \local_testballoon\admin\connection_setting('local_testballoon/connection', 'Connection', '', '');
+
+        unset_config('uuid', 'local_testballoon');
+        $this->assertNull($setting->get_setting());
+
+        set_config('uuid', '', 'local_testballoon');
+        $this->assertSame('', $setting->get_setting());
+    }
+
+    /**
+     * Each reason for a failed pairing has its own message, and only a refusal ends a pairing that worked.
+     *
+     * @return void
+     */
+    public function test_pair_failures(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        set_config('uuid', 'u', 'local_testballoon');
+        set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        $nonce = new Response(200, [], json_encode(['nonce' => 'n']));
+        $paired = function (): void {
+            set_config('domainconfirmed', 1, 'local_testballoon');
+            set_config('paired_site', $GLOBALS['CFG']->wwwroot, 'local_testballoon');
+            set_config('paired_for', api::pairing_fingerprint(), 'local_testballoon');
+        };
+        $cases = [
+            ['unknowncode', '', false, [new Response(404, [], '{"error": "rejected"}')]],
+            ['wrongdomain', $CFG->wwwroot, false, [$nonce, new Response(403, [], '{"error": "wrong domain"}')]],
+            ['rejected', '', false, [$nonce, new Response(403, [], '{"error": "rejected"}')]],
+            ['nodashboard', '', true, [new Response(404, [], '404 page not found')]],
+            ['unreachable', '', true, [new Response(502)]],
+            ['unreachable', '', true, [$nonce, new Response(503)]],
+        ];
+        foreach ($cases as [$reason, $a, $kept, $queue]) {
+            $paired();
+            $result = api::pair($this->mock_client($queue));
+            $this->assertSame('error', $result['status'], $reason);
+            $this->assertSame(get_string('status_' . $reason, 'local_testballoon', $a), $result['message']);
+            $this->assertSame($kept, api::is_domain_confirmed(), $reason);
+        }
+
+        // Another address was never confirmed, so nothing is kept.
+        $paired();
+        set_config('controlplane_url', 'https://other.example.test', 'local_testballoon');
+        api::pair($this->mock_client([new Response(502)]));
+        $this->assertFalse(api::is_domain_confirmed());
+    }
+
+    /**
+     * An address Moodle itself blocks is named as such, without a request.
+     *
+     * @return void
+     */
+    public function test_pair_blocked(): void {
+        $this->resetAfterTest();
+        set_config('uuid', 'u', 'local_testballoon');
+        set_config('controlplane_url', 'http://127.0.0.1:8080', 'local_testballoon');
+        set_config('curlsecurityblockedhosts', '127.0.0.0/8');
+        $this->assertSame(get_string('status_blocked', 'local_testballoon'), api::pair()['message']);
+        $this->resetDebugging();
+    }
+
+    /**
+     * A copy of a paired site at another address is not paired and proves nothing.
+     *
+     * @return void
+     */
+    public function test_copy_is_not_paired(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        set_config('uuid', 'u', 'local_testballoon');
+        set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        $this->assertSame('ok', api::pair($this->mock_client([
+            new Response(200, [], json_encode(['nonce' => 'n'])),
+            new Response(200, [], json_encode(['confirmed' => true, 'proof' => 'abc'])),
+            new Response(404),
+        ]))['status']);
+        $original = $CFG->wwwroot;
+        $CFG->wwwroot = 'https://copy.example.test';
+        $this->assertFalse(api::is_domain_confirmed());
+        $this->assertSame('', api::domain_proof());
+        $this->assertStringContainsString($original, api::pairing_state());
+        $this->assertFalse(trigger::fire('app_update', $this->mock_client([new Response(200)])));
+        $CFG->wwwroot = $original;
+        $this->assertTrue(api::is_domain_confirmed());
+    }
+
+    /**
+     * Only scheme, host and port of the entered address count.
+     *
+     * @return void
+     */
+    public function test_dashboard_address(): void {
+        $this->resetAfterTest();
+        foreach (
+            [
+                '' => '',
+                'dash.example.test' => 'https://dash.example.test',
+                ' https://Dash.example.test/settings?x=1#y ' => 'https://dash.example.test',
+                'http://10.0.0.5:8080/' => 'http://10.0.0.5:8080',
+                'dash.example.test:8443/qa' => 'https://dash.example.test:8443',
+            ] as $entered => $address
+        ) {
+            set_config('controlplane_url', $entered, 'local_testballoon');
+            $this->assertSame($address, api::controlplane_url());
+        }
+    }
+
+    /**
+     * The status shows a pairing the dashboard no longer knows.
+     *
+     * @return void
+     */
+    public function test_refused_pairing_is_shown(): void {
+        $this->resetAfterTest();
+        set_config('uuid', 'u', 'local_testballoon');
+        set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        set_config('domainconfirmed', 1, 'local_testballoon');
+        $level = static fn(string $key): string => array_column(api::preflight(), 'level', 'key')[$key];
+        $this->assertSame('ok', $level('domain'));
+        $this->assertFalse(sync::run($this->mock_client([new Response(403, [], '{"error": "rejected"}')])));
+        $this->assertSame('error', $level('domain'));
+        $this->assertTrue(api::is_domain_confirmed(), 'the domain proof stays');
+    }
 }

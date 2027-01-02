@@ -61,12 +61,20 @@ class api {
     }
 
     /**
-     * The dashboard address used for the pairing handshake, trimmed; '' when unset.
+     * The dashboard address as scheme, host and port; '' when unset. People paste the page they are on, or leave out https://.
      *
      * @return string
      */
     public static function controlplane_url(): string {
-        return rtrim(trim((string) get_config(self::COMPONENT, 'controlplane_url')), '/');
+        $url = trim((string) get_config(self::COMPONENT, 'controlplane_url'));
+        if ($url === '') {
+            return '';
+        }
+        $parts = parse_url(preg_match('~^https?://~i', $url) ? $url : 'https://' . $url);
+        if (empty($parts['host'])) {
+            return rtrim($url, '/');
+        }
+        return strtolower($parts['scheme'] . '://' . $parts['host']) . (isset($parts['port']) ? ':' . $parts['port'] : '');
     }
 
     /**
@@ -119,12 +127,24 @@ class api {
     }
 
     /**
-     * Whether the owner/domain binding has been confirmed by the dashboard (the "Check & Mark").
+     * Whether the dashboard confirmed the pairing for this very address. A copy of the site at another address is not paired:
+     * it would report its versions and start runs in the name of the original.
      *
      * @return bool
      */
     public static function is_domain_confirmed(): bool {
-        return (bool) get_config(self::COMPONENT, 'domainconfirmed');
+        return get_config(self::COMPONENT, 'domainconfirmed') && !self::is_moved();
+    }
+
+    /**
+     * Whether this site was paired at another address, so it is a copy or has moved.
+     *
+     * @return bool
+     */
+    public static function is_moved(): bool {
+        global $CFG;
+        $site = (string) get_config(self::COMPONENT, 'paired_site');
+        return $site !== '' && $site !== $CFG->wwwroot;
     }
 
     /**
@@ -180,7 +200,7 @@ class api {
      *  1. GET a fresh nonce from the dashboard (identified by the pairing id).
      *  2. POST {pid, nonce, proof=HMAC(nonce), wwwroot} back; the dashboard recomputes the proof
      *     and, on a match with the FQDN it minted the UUID for, confirms the binding.
-     * On success the domain is marked confirmed.
+     * On success the domain is marked confirmed. Only a refusal ends an existing pairing, not a dashboard that is down.
      *
      * @param \core\http_client|null $client Injected for testing (MockHandler); defaults to a real client.
      * @return array{status: string, message: string} Machine status ('ok'|'error') plus a display message.
@@ -194,16 +214,27 @@ class api {
         $pid = hash('sha256', $uuid);
         $base = self::controlplane_url();
         $client = $client ?? new \core\http_client();
+        $fail = static function (string $reason, bool $keep = false, string $a = ''): array {
+            $message = get_string('status_' . $reason, self::COMPONENT, $a);
+            $keep = $keep && self::is_domain_confirmed()
+                && get_config(self::COMPONENT, 'paired_for') === self::pairing_fingerprint();
+            self::record_handshake($keep, $message);
+            return ['status' => 'error', 'message' => $message];
+        };
         try {
             $nonceresponse = $client->get($base . self::PATH_NONCE, [
                 'query' => ['pid' => $pid],
                 'timeout' => 10,
+                'http_errors' => false,
             ]);
+            if ($nonceresponse->getStatusCode() >= 500) {
+                return $fail('unreachable', true);
+            }
             $noncedata = json_decode((string) $nonceresponse->getBody(), true);
             $nonce = is_array($noncedata) ? trim((string) ($noncedata['nonce'] ?? '')) : '';
             if ($nonce === '') {
-                self::record_handshake(false, get_string('status_rejected', self::COMPONENT));
-                return ['status' => 'error', 'message' => get_string('status_rejected', self::COMPONENT)];
+                // A dashboard answers in JSON, whatever else is at the address does not.
+                return is_array($noncedata) ? $fail('unknowncode') : $fail('nodashboard', true);
             }
 
             $confirmresponse = $client->post($base . self::PATH_CONFIRM, [
@@ -214,27 +245,63 @@ class api {
                     'wwwroot' => (string) $CFG->wwwroot,
                 ],
                 'timeout' => 10,
+                'http_errors' => false,
             ]);
+            if ($confirmresponse->getStatusCode() >= 500) {
+                return $fail('unreachable', true);
+            }
             $confirmdata = json_decode((string) $confirmresponse->getBody(), true);
-            $confirmed = is_array($confirmdata) && !empty($confirmdata['confirmed']);
-            $text = $confirmed && is_string($confirmdata['proof'] ?? null) ? $confirmdata['proof'] : '';
-            set_config('domainproof', preg_match('/^[A-Za-z0-9]{1,64}$/', $text) ? $text : '', self::COMPONENT);
-            if ($confirmed) {
-                self::remember_features($confirmdata);
-                set_config('paired_for', self::pairing_fingerprint(), self::COMPONENT);
+            if (!is_array($confirmdata)) {
+                return $fail('nodashboard', true);
             }
-            self::record_handshake($confirmed, $confirmed ? '' : get_string('status_rejected', self::COMPONENT));
-            if ($confirmed) {
-                sync::run($client);
+            if (empty($confirmdata['confirmed'])) {
+                set_config('domainproof', '', self::COMPONENT);
+                return ($confirmdata['error'] ?? '') === 'wrong domain'
+                    ? $fail('wrongdomain', false, (string) $CFG->wwwroot) : $fail('rejected');
             }
-            return $confirmed
-                ? ['status' => 'ok', 'message' => get_string('status_confirmed', self::COMPONENT)]
-                : ['status' => 'error', 'message' => get_string('status_rejected', self::COMPONENT)];
+            $text = is_string($confirmdata['proof'] ?? null) ? $confirmdata['proof'] : '';
+            set_config('domainproof', preg_match('/^[A-Za-z0-9]{1,64}$/D', $text) ? $text : '', self::COMPONENT);
+            self::remember_features($confirmdata);
+            set_config('paired_for', self::pairing_fingerprint(), self::COMPONENT);
+            set_config('paired_site', (string) $CFG->wwwroot, self::COMPONENT);
+            unset_config('sync_refused', self::COMPONENT);
+            self::record_handshake(true, '');
+            sync::run($client);
+            return ['status' => 'ok', 'message' => get_string('status_confirmed', self::COMPONENT)];
         } catch (\Throwable $e) {
             // Never persist the exception verbatim (it may echo URLs/params) — a generic marker only.
-            self::record_handshake(false, get_string('status_unreachable', self::COMPONENT));
-            return ['status' => 'error', 'message' => get_string('status_unreachable', self::COMPONENT)];
+            return $fail(self::is_blocked_here($base) ? 'blocked' : 'unreachable', true);
         }
+    }
+
+    /**
+     * Whether the security settings of this Moodle forbid requests to the address, as they do by default for private networks and
+     * other ports than 80 and 443.
+     *
+     * @param string $url
+     * @return bool
+     */
+    private static function is_blocked_here(string $url): bool {
+        $host = trim((string) parse_url($url, PHP_URL_HOST), '[]');
+        // Moodle also calls a name blocked that does not exist.
+        $exists = filter_var($host, FILTER_VALIDATE_IP) || gethostbynamel($host);
+        return $exists && (new \core\files\curl_security_helper())->url_is_blocked($url);
+    }
+
+    /**
+     * Whether this site is paired and, if not, why.
+     *
+     * @return string
+     */
+    public static function pairing_state(): string {
+        if (self::is_configured() && self::is_domain_confirmed()) {
+            return get_string('check_domain_confirmed', self::COMPONENT);
+        }
+        if (self::is_configured() && self::is_moved()) {
+            return get_string('check_domain_moved', self::COMPONENT, (string) get_config(self::COMPONENT, 'paired_site'));
+        }
+        $error = self::is_configured() ? (string) get_config(self::COMPONENT, 'lasterror') : '';
+        return $error !== '' ? $error : get_string('check_domain_pending', self::COMPONENT);
     }
 
     /**
@@ -269,13 +336,12 @@ class api {
                 : get_string('check_configured_missing', self::COMPONENT),
         ];
 
+        $refused = self::is_domain_confirmed() && get_config(self::COMPONENT, 'sync_refused');
         $checks[] = [
             'key' => 'domain',
-            'level' => (!$configured || !self::is_domain_confirmed()) ? 'warn' : 'ok',
+            'level' => $refused ? 'error' : (!$configured || !self::is_domain_confirmed() ? 'warn' : 'ok'),
             'label' => get_string('check_domain', self::COMPONENT),
-            'detail' => self::is_domain_confirmed()
-                ? get_string('check_domain_confirmed', self::COMPONENT)
-                : get_string('check_domain_pending', self::COMPONENT),
+            'detail' => $refused ? get_string('check_domain_refused', self::COMPONENT) : self::pairing_state(),
         ];
 
         $checks[] = [
