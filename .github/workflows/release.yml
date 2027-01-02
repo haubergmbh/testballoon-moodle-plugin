@@ -25,6 +25,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A release made by hand on GitHub stays as it is.
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then exit 0; fi
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## ${version}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGES.md > notes.md
           gh release create "${GITHUB_REF_NAME}" "local_testballoon-${version}.zip" --title "TestBalloon for Moodle ${version}" --notes-file notes.md --verify-tag
