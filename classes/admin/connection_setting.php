@@ -27,12 +27,12 @@ use local_testballoon\api;
  */
 class connection_setting extends \admin_setting {
     /**
-     * It has no value of its own; anything but null keeps it out of the list of new settings.
+     * It has no value of its own. Null while the code is new too: then the page with the new settings shows it, and saving pairs.
      *
-     * @return string
+     * @return string|null
      */
     public function get_setting() {
-        return '';
+        return get_config('local_testballoon', 'uuid') === false ? null : '';
     }
 
     /**
@@ -63,8 +63,7 @@ class connection_setting extends \admin_setting {
         $paired = api::is_configured() && api::is_domain_confirmed();
         // The hidden field makes this setting part of every saved form.
         $html = \html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $this->get_full_name(), 'value' => '1']);
-        $state = $paired ? 'check_domain_confirmed' : 'check_domain_pending';
-        $html .= \html_writer::tag('p', get_string($state, 'local_testballoon'));
+        $html .= \html_writer::tag('p', s(api::pairing_state()));
         if ($paired) {
             $html .= api::dashboard_link();
         }

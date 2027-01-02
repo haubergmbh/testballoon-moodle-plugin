@@ -19,7 +19,7 @@ software. You run it on your own server with Docker and need no account and no k
 
 ## Installation
 
-1. Download `local_testballoon-0.11.0.zip` from the [releases](https://github.com/haubergmbh/testballoon-moodle-plugin/releases). Do not use the
+1. Download `local_testballoon-0.11.1.zip` from the [releases](https://github.com/haubergmbh/testballoon-moodle-plugin/releases). Do not use the
    "Source code" archives, their folder has the wrong name. Install the ZIP under *Site administration > Plugins > Install plugins*, or copy the content to `local/testballoon`
    (Moodle 5.1 and later: `public/local/testballoon`) and open *Site administration > Notifications*.
 2. Create a pairing code in your dashboard under *General settings*.
@@ -39,6 +39,8 @@ The plugin talks only to the dashboard address you enter, and it always starts t
 The pairing code is never sent, requests are signed with it. The dashboard cannot send commands: the plugin takes over only two switches
 from it, the version check and the runs after an update. Changes appear in the report of configuration changes.
 
+A pairing holds for one site address. A copy of the site, for example for staging, sends nothing until it gets a pairing code of its own.
+
 While the site is paired, `/local/testballoon/proof.php` shows a public text that proves the domain. It is no secret.
 
 ## Tests
@@ -47,7 +49,6 @@ While the site is paired, `/local/testballoon/proof.php` shows a public text tha
 
 ## Help
 
-- Website: <https://www.testballoon.com>
 - Documentation: <https://docs.testballoon.com>
 - Report a problem: <https://github.com/haubergmbh/testballoon-moodle-plugin/issues>
 - Questions: <contact@testballoon.com>

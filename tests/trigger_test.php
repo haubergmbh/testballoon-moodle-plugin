@@ -67,6 +67,7 @@ final class trigger_test extends \advanced_testcase {
         $this->resetAfterTest();
         set_config('uuid', 'u-123', 'local_testballoon');
         set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        set_config('domainconfirmed', 1, 'local_testballoon');
 
         $history = [];
         $ok = trigger::fire('app_update', $this->client([new Response(200)], $history));
@@ -98,6 +99,7 @@ final class trigger_test extends \advanced_testcase {
         $this->resetAfterTest();
         set_config('uuid', 'u-123', 'local_testballoon');
         set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        set_config('domainconfirmed', 1, 'local_testballoon');
 
         $history = [];
         $client = $this->client(

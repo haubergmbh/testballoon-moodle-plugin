@@ -95,6 +95,11 @@ class sync {
             set_config('sync_rev', 0, 'local_testballoon');
             return false;
         }
+        if ($code === 403 && (json_decode($raw, true)['error'] ?? '') === 'rejected') {
+            // Unpaired there or replaced by a newer code. Only shown: the settings and the domain proof stay.
+            set_config('sync_refused', 1, 'local_testballoon');
+            return false;
+        }
         if (
             $code !== 200 || strlen($raw) > self::MAX_BYTES
             || !hash_equals(self::sign(self::ANSWER_LABEL, $raw), $response->getHeaderLine('X-TB-Signature'))
@@ -108,6 +113,7 @@ class sync {
         ) {
             return false;
         }
+        unset_config('sync_refused', 'local_testballoon');
         api::remember_features($answer);
         self::apply($answer['settings']);
         set_config('sync_rev', $answer['rev'], 'local_testballoon');

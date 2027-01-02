@@ -40,6 +40,7 @@ final class check_and_trigger_test extends \advanced_testcase {
         $this->resetAfterTest();
         set_config('uuid', 'u-123', 'local_testballoon');
         set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        set_config('domainconfirmed', 1, 'local_testballoon');
         set_config('features', 'updates,versions', 'local_testballoon');
         set_config('trigger_on_update', 1, 'local_testballoon');
         set_config('last_core_version', $core, 'local_testballoon');
@@ -84,7 +85,9 @@ final class check_and_trigger_test extends \advanced_testcase {
         $stack = HandlerStack::create(new MockHandler(array_fill(0, 6, new Response($status))));
         $stack->push(Middleware::history($history));
         (new task\check_and_trigger())->run(new \core\http_client(['handler' => $stack]));
-        return array_map(static fn($h) => json_decode((string) $h['request']->getBody(), true), $history);
+        // The task also fetches the settings.
+        $sent = array_filter($history, static fn($h) => str_ends_with($h['request']->getUri()->getPath(), '/trigger'));
+        return array_map(static fn($h) => json_decode((string) $h['request']->getBody(), true), array_values($sent));
     }
 
     /**
@@ -111,6 +114,7 @@ final class check_and_trigger_test extends \advanced_testcase {
         $this->resetAfterTest();
         set_config('uuid', 'u-123', 'local_testballoon');
         set_config('controlplane_url', 'https://sqa.example.test', 'local_testballoon');
+        set_config('domainconfirmed', 1, 'local_testballoon');
         $answer = static fn(string $body) => new \core\http_client([
             'handler' => HandlerStack::create(new MockHandler([new Response(200, [], $body)])),
         ]);

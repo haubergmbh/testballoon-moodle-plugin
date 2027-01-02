@@ -61,7 +61,7 @@ class trigger {
 
     /**
      * Fire a run-trigger webhook to the dashboard. Returns true on a 2xx acknowledgement; false when
-     * unconfigured or on any transport error.
+     * not paired or on any transport error.
      *
      * @param string $reason Trigger provenance.
      * @param \core\http_client|null $client Injected for testing.
@@ -70,9 +70,9 @@ class trigger {
      */
     public static function fire(string $reason, ?\core\http_client $client = null, string $eventid = ''): bool {
         global $CFG;
-        $uuid = trim((string) get_config('local_testballoon', 'uuid'));
-        $base = rtrim(trim((string) get_config('local_testballoon', 'controlplane_url')), '/');
-        if ($uuid === '' || $base === '') {
+        $uuid = api::uuid();
+        $base = api::controlplane_url();
+        if (!api::is_configured() || !api::is_domain_confirmed()) {
             return false;
         }
         $payload = [

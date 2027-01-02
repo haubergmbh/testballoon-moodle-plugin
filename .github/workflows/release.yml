@@ -27,4 +27,4 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## ${version}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGES.md > notes.md
-          gh release create "${GITHUB_REF_NAME}" "local_testballoon-${version}.zip" --title "TestBalloon ${version}" --notes-file notes.md --verify-tag
+          gh release create "${GITHUB_REF_NAME}" "local_testballoon-${version}.zip" --title "TestBalloon for Moodle ${version}" --notes-file notes.md --verify-tag

@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_testballoon';
-$plugin->version   = 2026122902;
+$plugin->version   = 2027010200;
 $plugin->requires  = 2024100700; // Moodle 4.5.
 $plugin->supported = [405, 503];  // Moodle 4.5 to 5.3 LTS.
 $plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '0.11.0'; // First public release.
+$plugin->release   = '0.11.1'; // Clear pairing errors, a pairing holds for one address.
